@@ -1,0 +1,117 @@
+---
+title: "Clean 485"
+format: html
+---
+
+```{r}
+library(tidyverse)
+library(glue)
+library(janitor)
+library(arrow)
+
+path_data <- Sys.getenv("PATH_DATA")
+year_fiscal <- Sys.getenv("YEAR_FISCAL")
+```
+
+```{r}
+path_in <- glue("{path_data}/485/Raw/{year_fiscal}")
+path_out <- glue("{path_data}/485/Clean/{year_fiscal}")
+```
+
+```{r}
+files <- list.files(path_in, full.names = TRUE)
+
+data_485 <-
+  map(
+    files,
+    \(file) {
+      read_csv(
+        file,
+        col_types = str_c(str_dup("c", 23), str_dup("d", 105), str_dup("c", 6))
+      )
+    }
+  ) |>
+  list_rbind() |>
+  mutate(row_485 = row_number())
+
+data_485 |> write_csv(glue("{path_out}/485_wide_{year_fiscal}.csv"), na = "")
+
+data_485 |>
+  pull(AMTTOT) |>
+  sum()
+```
+
+```{r}
+data_485 <-
+  data_485 |>
+  clean_names() |>
+  rename(
+    agency_id = fund_agency,
+    fund_id = fund, fund_name = fund_descr,
+    program_id = program, program_name = prog_descr,
+    costcenter_id = cost_center, costcenter_name = cost_cntr_descr,
+    project_name = prj_descr,
+    award_id = award, award_name = awd_descr,
+    task_id = task_number, task_name = task_descr,
+    employee_id = emplid, employee_name = name,
+    position_id = position,
+    department_id = deptid,
+    amt_xspc_expense = amt_spc_expense
+  )
+```
+
+```{r}
+amt <-
+  data_485 |>
+  mutate(across(pp, \(x) str_pad(x, width = 2, pad = "0"))) |>
+  mutate(across(position_id, \(x) str_pad(x, width = 8, pad = "0"))) |>
+  mutate(across(employee_id, \(x) str_pad(x, width = 8, pad = "0"))) |>
+  mutate(across(employee_name, \(x) str_to_upper(str_squish(x)))) |>
+  mutate(across(c(pay_begin_dt, pay_end_dt, check_dt), \(x) dmy(x))) |>
+  select(
+    row_485,
+    report_agency:combo_code,
+    project_org:combo_code_type,
+    offcycle,
+    ends_with("_name"),
+    ends_with("_id"),
+    starts_with("amt_x"),
+  )
+```
+
+```{r}
+amt_long <-
+  amt |>
+  rename_with(
+    .fn = \(x) str_remove(x, "(_expense)|(_spr)"), .cols = starts_with("amt_x")
+  ) |>
+  pivot_longer(
+    cols = starts_with("amt_x"),
+    names_to = "account_id", names_prefix = "amt_x", values_to = "amount"
+  ) |>
+  relocate(c(department_id, position_id, employee_id), .before = agency_id) |>
+  relocate(account_id, .after = costcenter_id) |>
+  filter(amount != 0.00)
+```
+
+```{r}
+amt_long |> write_csv(glue("{path_out}/485_long_{year_fiscal}.csv"), na = "")
+
+amt_long |> write_parquet(glue("{path_out}/485_long_{year_fiscal}.parquet"))
+```
+
+```{r}
+Sys.time()
+```
+
+```{r}
+#| eval: false
+
+amt_long |> count(pay_end_dt, pp)
+
+amt_long |> count(account_id)
+
+amt_long |>
+  pull(amount) |>
+  sum()
+```

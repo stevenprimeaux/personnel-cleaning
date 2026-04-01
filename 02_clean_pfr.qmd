@@ -1,0 +1,102 @@
+---
+title: "Clean PFR"
+format: html
+---
+
+```{r}
+library(tidyverse)
+library(glue)
+library(janitor)
+library(arrow)
+
+path_data <- Sys.getenv("PATH_DATA")
+year_fiscal <- Sys.getenv("YEAR_FISCAL")
+```
+
+```{r}
+path_in <- glue("{path_data}/PeopleSoft/Raw/{year_fiscal}")
+path_out <- glue("{path_data}/PeopleSoft/Clean/{year_fiscal}")
+```
+
+```{r}
+files <- list.files(path_in, full.names = TRUE)
+
+data <-
+  map(
+    files,
+    \(file) {
+      read_csv(
+        file,
+        col_types = cols(.default = col_character()),
+        id = "date_pfr",
+        skip = 5,
+      )
+    }
+  ) |>
+  list_rbind() |>
+  filter(`Position Status` == "A")
+```
+
+```{r}
+data <-
+  data |>
+  clean_names() |>
+  rename(
+    position_id = position_number, position_title = title,
+    employee_id = emplid, employee_name = name,
+    fund_id = fund,
+    program_id = program,
+    costcenter_id = cost_center,
+    project_id = project_id,
+    award_id = award,
+    subtask_id = task_number
+  )
+```
+
+```{r}
+data <-
+  data |>
+  mutate(
+    across(
+      date_pfr,
+      \(x) as_date(str_extract(x, "[:digit:]{4}-[:digit:]{2}-[:digit:]{2}"))
+    )
+  ) |>
+  mutate(across(
+    c(
+      position_title, employee_name
+    ),
+    \(x) str_to_upper(str_squish(x))
+  )) |>
+  mutate(across(
+    c(
+      position_id, employee_id,
+      fund_id, program_id, costcenter_id, project_id, award_id, subtask_id
+    ),
+    \(x) str_remove_all(x, "=*\"")
+  )) |>
+  select(
+    date_pfr,
+    position_id, position_title, employee_id, employee_name,
+    fund_id, program_id, costcenter_id, project_id, award_id, subtask_id,
+    everything()
+  )
+```
+
+```{r}
+data |>
+  write_csv(glue("{path_out}/pfr_{year_fiscal}.csv"), na = "")
+
+data |>
+  write_parquet(glue("{path_out}/pfr_{year_fiscal}.parquet"))
+```
+
+```{r}
+Sys.time()
+```
+
+```{r}
+#| eval: false
+
+data |> count(date_pfr)
+```

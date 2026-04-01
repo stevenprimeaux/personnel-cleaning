@@ -1,0 +1,60 @@
+---
+title: "Clean Personnel"
+format: html
+---
+
+```{r}
+library(tidyverse)
+library(glue)
+library(janitor)
+library(arrow)
+
+path_data <- Sys.getenv("PATH_DATA")
+year_fiscal <- Sys.getenv("YEAR_FISCAL")
+```
+
+```{r}
+data_485 <- read_parquet(
+  glue("{path_data}/485/Clean/{year_fiscal}/485_long_{year_fiscal}.parquet")
+)
+data_pfr <- read_parquet(
+  glue("{path_data}/PeopleSoft/Clean/{year_fiscal}/pfr_{year_fiscal}.parquet")
+)
+
+position_titles <-
+  data_pfr |>
+  distinct(pay_end_dt = date_pfr, position_id, position_title)
+
+data_transform <-
+  data_485 |>
+  left_join(position_titles, by = join_by(pay_end_dt, position_id))
+```
+
+```{r}
+data_transform |>
+  write_csv(
+    glue(
+      "{path_data}/Personnel/Clean/{year_fiscal}/personnel_{year_fiscal}.csv"
+    ),
+    na = ""
+  )
+
+data_transform |>
+  write_parquet(
+    glue(
+      "{path_data}/Personnel/Clean/{year_fiscal}",
+      "personnel_{year_fiscal}.parquet",
+      .sep = "/"
+    )
+  )
+```
+
+```{r}
+Sys.time()
+```
+
+```{r}
+#| eval: false
+
+data_transform |> count(pay_end_dt, pp)
+```
